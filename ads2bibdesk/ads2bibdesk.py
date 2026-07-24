@@ -27,6 +27,25 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+#   Publisher sites increasingly sit behind bot-detection services (e.g. IOP /
+#   iopscience.org uses Radware Bot Manager, which 302s flagged requests to
+#   validate.perfdrive.com and answers 200 with an HTML challenge page).
+#   Two things get a plain requests call flagged, and BOTH must be fixed --
+#   neither alone is sufficient:
+#       - a stale User-Agent (the Chrome/68 string used until now dates to 2018)
+#       - requests' default "Accept: */*", which no real browser sends
+#   Keep these in one place so every outbound request looks the same.
+USER_AGENT = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+              'AppleWebKit/537.36 (KHTML, like Gecko) '
+              'Chrome/131.0.0.0 Safari/537.36')
+
+BROWSER_HEADERS = {
+    'User-Agent': USER_AGENT,
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
+}
+
+
 def main():
     """
     Parse options and launch main loop
@@ -376,9 +395,7 @@ def process_pdf(article_bibcode, article_esources,
         if esource_type == 'pub_html':
             logger.debug("try >>> {}".format(esource_url))
             response = requests.get(esource_url, allow_redirects=True,
-                                    headers={'User-Agent':
-                                             'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_9_5) AppleWebKit/537.36 \
-                                    (KHTML, like Gecko) Chrome/68.0.3440.106 Safari/537.36'})
+                                    headers=BROWSER_HEADERS)
             logger.debug("    >>> {}".format(response.url))
             pdf_url = get_pdf_fromhtml(response)
         else:
@@ -386,9 +403,7 @@ def process_pdf(article_bibcode, article_esources,
 
         logger.debug("try >>> {}".format(pdf_url))
         response = requests.get(pdf_url, allow_redirects=True,
-                                headers={'User-Agent':
-                                         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_9_5) AppleWebKit/537.36 \
-                                (KHTML, like Gecko) Chrome/68.0.3440.106 Safari/537.36'})
+                                headers=BROWSER_HEADERS)
 
         fd, pdf_filename = tempfile.mkstemp(suffix='.pdf')
         if response.status_code != 404 and response.status_code != 403:
@@ -443,8 +458,9 @@ def process_pdf_proxy(pdf_url, pdf_filename, user, server, port=22):
     cmd1 = 'ssh -p {} {}@{} \"touch {}; '.format(port, user, server, tmpfile)
     cmd1 += 'curl --output {} '.format(tmpfile)
     cmd1 += '-J -L --referer \\";auto\\"  '
-    cmd1 += '--user-agent \\"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_9_5) AppleWebKit/537.36 '
-    cmd1 += '(KHTML, like Gecko) Chrome/68.0.3440.106 Safari/537.36\\" \\"{}\\"\"'.format(pdf_url)
+    cmd1 += '--user-agent \\"{}\\" '.format(USER_AGENT)
+    cmd1 += '-H \\"Accept: {}\\" '.format(BROWSER_HEADERS['Accept'])
+    cmd1 += '\\"{}\\"\"'.format(pdf_url)
 
     cmd2 = 'scp -P {} -q {}@{}:{} {}'.format(port,
                                              user, server, tmpfile, pdf_filename)
