@@ -305,6 +305,9 @@ def process_token(article_identifier, prefs, bibdesk, skip_bibcode=False):
     if 'doi' in article_identifier.lower():
         ii = article_identifier.find('10.')
         article_identifier = article_identifier[ii:]
+    elif 'arxiv' in article_identifier.lower():
+        splits = article_identifier.split('/')
+        article_identifier = splits[-1]
 
     #   field-id list:
     #       https://github.com/adsabs/adsabs-dev-api/blob/master/Search_API.ipynb
