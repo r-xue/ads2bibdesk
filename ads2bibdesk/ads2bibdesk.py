@@ -78,6 +78,11 @@ def main():
                         dest="update_duplicate", action="store_true",
                         help="Merge/update entries with duplicated local ADS bibcode")
 
+    parser.add_argument('-f', '--force',
+                        dest="force", action="store_true",
+                        help="Replace an existing BibDesk entry when the article is already in the database\n"
+                             "(by default a duplicate is reported and left untouched)")
+
     article_identifier_help = """\
         The identifier of an article could be:
             * ADS bibcode (e.g. 1998ApJ...500..525S, 2019arXiv190404507R)
@@ -143,7 +148,7 @@ def main():
     if args.update_duplicate:
         _ = update_duplicate(prefs)
     if args.article_identifier is not None:
-        _ = process_article(args.article_identifier, prefs)
+        _ = process_article(args.article_identifier, prefs, force=args.force)
 
 
 class CustomFormatter(logging.Formatter):
@@ -274,16 +279,18 @@ def process_article_batch(identifiers, prefs, skip_bibcode=False, interval=1):
         logger.debug('-'*100)
 
         # Process the current article identifier
-        process_article(identifier, prefs, skip_bibcode=skip_bibcode)
+        # The batch modes exist to replace existing entries, so they always force.
+        process_article(identifier, prefs, skip_bibcode=skip_bibcode, force=True)
 
 
-def process_article(article_identifier, prefs, skip_bibcode=False):
+def process_article(article_identifier, prefs, skip_bibcode=False, force=False):
     """Process an article request.
 
     Parameters:
         article_identifier (str): The identifier of the article to be processed.
         prefs (dict): Preferences for article processing, including proxy settings.
         skip_bibcode (bool, optional): Flag indicating whether to skip processing the bibcode. Defaults to False.
+        force (bool, optional): Replace an existing duplicate entry instead of reporting it and stopping. Defaults to False.
 
     Returns:
         bool: The status of the article processing.
@@ -292,7 +299,7 @@ def process_article(article_identifier, prefs, skip_bibcode=False):
     bibdesk = BibDesk()
 
     # Process the article token
-    article_status = process_token(article_identifier, prefs, bibdesk, skip_bibcode=skip_bibcode)
+    article_status = process_token(article_identifier, prefs, bibdesk, skip_bibcode=skip_bibcode, force=force)
 
     # Deallocate BibDesk
     bibdesk.app.dealloc()
@@ -300,7 +307,7 @@ def process_article(article_identifier, prefs, skip_bibcode=False):
     return article_status
 
 
-def process_token(article_identifier, prefs, bibdesk, skip_bibcode=False):
+def process_token(article_identifier, prefs, bibdesk, skip_bibcode=False, force=False):
     """Process a single article token from the user, adding it to BibDesk.
 
     Parameters
@@ -313,6 +320,8 @@ def process_token(article_identifier, prefs, bibdesk, skip_bibcode=False):
         A `BibDesk` AppKit hook instance.
     skip_bibcode: if identifider is the same as the online ADS bibcode (id), then skip processing
         this is mostly used for update the recent ArViX entries not matured into the final Journal-based BibCode
+    force: if a duplicate entry already exists in BibDesk, replace it; otherwise the duplicate is
+        reported and nothing is changed.
 
     """
 
@@ -374,6 +383,40 @@ def process_token(article_identifier, prefs, bibdesk, skip_bibcode=False):
         bibcode_checklist.extend(ads_article.alternate_bibcode)
     bibcode_checklist = list(dict.fromkeys(bibcode_checklist))
 
+    pids_delete = []
+
+    # add all BibDesk entries with a local ADS bibcode matching the online ADS bibcode or alternate_bibcode into the to-be-removed pid list.
+    ads_bibcodes = [u.split('bib_query?')[-1].split('abs/')[-1] for u in bibdesk.adsurls]
+    pids_delete.extend(bibdesk.ids[idx] for idx, bibcode in enumerate(ads_bibcodes) if (bibcode in bibcode_checklist and bibcode))
+
+    # add all BibDesk entries simimilar enough the the ADS query results.
+    # match similar titles in BibDesk
+    for similar_title in difflib.get_close_matches(ads_article.title[0], bibdesk.titles, n=3, cutoff=.7):
+        for pid in bibdesk.search_pids_by_title(similar_title):
+            # match similar author list
+            authors_bibdesk = ' '.join(bibdesk.get_authors(pid)).replace('{', '').replace('}', '')
+            authors_ads = ' '.join(ads_article.author)
+            if difflib.SequenceMatcher(None, authors_bibdesk, authors_ads).ratio() < .8:
+                continue
+            # further compare the abstract string
+            abstract = bibdesk.get_abstract(pid)
+            if not abstract or difflib.SequenceMatcher(None, abstract, ads_article.abstract).ratio() > .6:
+                pids_delete.append(pid)
+
+    # remove duplicated pids in the to-be-removed list
+    pids_delete = list(dict.fromkeys(pids_delete))
+
+    if pids_delete and not force:
+        # Report and stop before the BibTeX export and PDF download: nothing is fetched or changed.
+        logger.warning('Duplicate publication found in BibDesk, nothing changed (use --force to replace it):')
+        for pid in pids_delete:
+            duplicate_citekey = bibdesk.get_citekey(pid)
+            logger.warning(' citekey: '+duplicate_citekey)
+            logger.warning(' title:   '+bibdesk.get_title(pid))
+        notify('Duplicate publication, not updated',
+               duplicate_citekey, ads_article.title[0], alert_sound=alert_sound)
+        return False
+
     use_bibtexabs = False
     #   use "bibtex" by default
     #   another option could be "bibtexabs":
@@ -400,28 +443,6 @@ def process_token(article_identifier, prefs, bibdesk, skip_bibcode=False):
     kept_pdfs = []
     kept_fields = {'BibDeskAnnotation': ''}
     kept_groups = []
-    pids_delete = []
-
-    # add all BibDesk entries with a local ADS bibcode matching the online ADS bibcode or alternate_bibcode into the to-be-removed pid list.
-    ads_bibcodes = [u.split('bib_query?')[-1].split('abs/')[-1] for u in bibdesk.adsurls]
-    pids_delete.extend(bibdesk.ids[idx] for idx, bibcode in enumerate(ads_bibcodes) if (bibcode in bibcode_checklist and bibcode))
-
-    # add all BibDesk entries simimilar enough the the ADS query results.
-    # match similar titles in BibDesk
-    for similar_title in difflib.get_close_matches(ads_article.title[0], bibdesk.titles, n=3, cutoff=.7):
-        for pid in bibdesk.search_pids_by_title(similar_title):
-            # match similar author list
-            authors_bibdesk = ' '.join(bibdesk.get_authors(pid)).replace('{', '').replace('}', '')
-            authors_ads = ' '.join(ads_article.author)
-            if difflib.SequenceMatcher(None, authors_bibdesk, authors_ads).ratio() < .8:
-                continue
-            # further compare the abstract string
-            abstract = bibdesk.get_abstract(pid)
-            if not abstract or difflib.SequenceMatcher(None, abstract, ads_article.abstract).ratio() > .6:
-                pids_delete.append(pid)
-
-    # remove duplicated pids in the to-be-removed list
-    pids_delete = list(dict.fromkeys(pids_delete))
 
     for pid in pids_delete:
 

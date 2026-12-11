@@ -67,6 +67,11 @@ Add or update a new article from ADS::
     ads2bibdesk "2013ARA&A..51..105C"
     ads2bibdesk "10.3847/2041-8213/aaf872"
 
+If the article is already in your BibDesk database, **ads2bibdesk** reports the existing entry and leaves it untouched.
+Pass ``-f``/``--force`` to replace it with a fresh copy from ADS (keeping its PDFs, notes, custom fields and static groups)::
+
+    ads2bibdesk --force "1807.04291"
+
 **ads2bibdesk** accepts three kinds of article identifier at this moment
 
 - ADS bibcode (e.g. ``1998ApJ...500..525S``, ``2019arXiv190404507R``)
