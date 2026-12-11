@@ -517,7 +517,7 @@ def process_token(article_identifier, prefs, bibdesk, skip_bibcode=False, force=
     logger.info(' title:   '+ads_article.title[0])
 
     # add back the static groups assignment
-    if not kept_groups:
+    if kept_groups:
         _ = bibdesk.add_groups(pub, kept_groups)
 
     return True
